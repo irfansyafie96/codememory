@@ -29,7 +29,7 @@ Stop solving the same bugs twice. Give your AI coding assistants (Antigravity, C
 * 🎯 **One Unified Layout:** Clean skeleton by default — works for both bug fixing and building features. Empty optional sections (`patches/`, `queries/`) stay hidden in the Book Reader until you use them.
 * 🤝 **Propose-First Logging:** After fixing a bug or finishing a feature, the AI proposes what should be saved and waits for your approval instead of writing files on its own instinct.
 * 🔢 **Auto-Numbering or Real Tracker IDs:** Omit `id` and entries auto-number sequentially (`1`, `2`, `3`...), or pass your real issue/ticket ID (`#12`, `286705`, `PROJ-42`).
-* 🧩 **Multi-Client Skill Installer:** Detects and installs the unified `SKILL.md` into official paths for **Antigravity**, **Claude Code**, **Cursor**, and **OpenAI Codex CLI** (plus delivers rules automatically over MCP `instructions`).
+* 🧩 **Multi-Client Skill Installer:** Detects and installs the unified `SKILL.md` into official paths for **Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, and **OpenCode** (plus delivers rules automatically over MCP `instructions`).
 * 🛡️ **3-Step SQL Patch Standard:** Enforces `PRE-CHECK`, `EXECUTE`, and `POST-CHECK` verification on all database scripts.
 * 📖 **Interactive Book Reader:** Turns your Markdown notes and Mermaid diagrams into a searchable local web book (MkDocs Material, forward-compatible with Zensical 2027+) with a configurable `viewerPort`.
 * 🔒 **100% Local & Private:** Zero cloud tracking, zero external telemetry. Everything stays plain Markdown inside your folder.
@@ -47,7 +47,7 @@ npx @irfansyafie/codememory@latest init
 # Non-interactive examples:
 npx @irfansyafie/codememory@latest init --dir ./codememory
 npx @irfansyafie/codememory@latest init --dir ./codememory --port 8003 --examples
-npx @irfansyafie/codememory@latest init --dir ./codememory --clients claude,cursor,codex,antigravity --scope project
+npx @irfansyafie/codememory@latest init --dir ./codememory --clients claude,cursor,codex,antigravity,opencode --scope project
 
 # Or direct from GitHub:
 npx -y github:irfansyafie96/codememory init
@@ -203,8 +203,8 @@ CodeMemory runs via `npx` and installs nothing globally unless you installed it 
 
 1. **Disconnect the MCP server:** Remove the `"codememory"` entry from your AI assistant's config (`mcp_config.json`, Cursor MCP Settings, or `opencode.json`).
 2. **Remove installed skills & rules** *(only if you installed them via `--clients` during `init`)*:
-   - **Project scope:** Delete `.agents/skills/codememory/`, `.claude/skills/codememory/`, `.cursor/skills/codememory/`, and `.cursor/rules/codememory.mdc`. In `AGENTS.md` / `CLAUDE.md`, remove the block between `<!-- codememory:start -->` and `<!-- codememory:end -->`.
-   - **Global scope:** Delete the `codememory/` folder from `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.cursor/skills/`, or `~/.codex/skills/`.
+   - **Project scope:** Delete `.agents/skills/codememory/`, `.claude/skills/codememory/`, `.cursor/skills/codememory/`, `.opencode/skills/codememory/`, and `.cursor/rules/codememory.mdc`. In `AGENTS.md` / `CLAUDE.md`, remove the block between `<!-- codememory:start -->` and `<!-- codememory:end -->`.
+   - **Global scope:** Delete the `codememory/` folder from `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.cursor/skills/`, `~/.codex/skills/`, or `~/.config/opencode/skills/`.
 3. **Notes folder (optional):** Your `./codememory` folder is plain Markdown — keep it for reference, or delete it if you no longer need the notes.
 4. **Book Reader (optional):** If you opened the Book Reader and don't use MkDocs elsewhere, run `pip uninstall mkdocs-material`.
 

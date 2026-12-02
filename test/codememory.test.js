@@ -120,7 +120,7 @@ describe("CodeMemory v2 end-to-end suite", () => {
     const clientNotes = path.join(tmpRoot, "client-notes");
     const projectArgs = [
       "--dir", clientNotes,
-      "--clients", "claude,cursor,codex,antigravity",
+      "--clients", "claude,cursor,codex,antigravity,opencode",
       "--scope", "project",
       "--project-root", projectRoot,
     ];
@@ -130,6 +130,7 @@ describe("CodeMemory v2 end-to-end suite", () => {
       path.join(".claude", "skills", "codememory", "SKILL.md"),
       path.join(".cursor", "skills", "codememory", "SKILL.md"),
       path.join(".agents", "skills", "codememory", "SKILL.md"),
+      path.join(".opencode", "skills", "codememory", "SKILL.md"),
       path.join(".cursor", "rules", "codememory.mdc"),
       "AGENTS.md",
     ]) {
@@ -137,6 +138,7 @@ describe("CodeMemory v2 end-to-end suite", () => {
     }
     assert.ok(read(projectRoot, ".cursor", "rules", "codememory.mdc").includes("alwaysApply: true"));
     assert.ok(read(projectRoot, ".claude", "skills", "codememory", "SKILL.md").includes("name: codememory"));
+    assert.ok(read(projectRoot, ".opencode", "skills", "codememory", "SKILL.md").includes("name: codememory"));
 
     const claudeMd = read(projectRoot, "CLAUDE.md");
     assert.ok(claudeMd.includes("# My Claude rules"), "Existing CLAUDE.md content must be preserved");
@@ -157,10 +159,45 @@ describe("CodeMemory v2 end-to-end suite", () => {
       path.join(".claude", "skills", "codememory", "SKILL.md"),
       path.join(".cursor", "skills", "codememory", "SKILL.md"),
       path.join(".codex", "skills", "codememory", "SKILL.md"),
+      path.join(".config", "opencode", "skills", "codememory", "SKILL.md"),
     ]) {
       assert.ok(exists(fakeHome, rel), `Missing global ${rel}`);
     }
     assert.ok(!exists(fakeHome, "CLAUDE.md"));
+    assert.ok(!exists(fakeHome, ".config", "opencode", "AGENTS.md"));
+  });
+
+  it("installs the skill for OpenCode-only projects and global alias", () => {
+    const ocProject = path.join(tmpRoot, "opencode-project");
+    fs.mkdirSync(ocProject, { recursive: true });
+    runInit([
+      "--dir", path.join(tmpRoot, "opencode-notes"),
+      "--clients", "opencode",
+      "--scope", "project",
+      "--project-root", ocProject,
+    ]);
+
+    assert.ok(exists(ocProject, ".opencode", "skills", "codememory", "SKILL.md"));
+    assert.ok(read(ocProject, ".opencode", "skills", "codememory", "SKILL.md").includes("name: codememory"));
+    assert.ok(exists(ocProject, "AGENTS.md"));
+    assert.ok(read(ocProject, "AGENTS.md").includes("codememory:start"));
+    for (const unexpected of [".agents", ".claude", ".cursor"]) {
+      assert.ok(!exists(ocProject, unexpected), `Unexpected ${unexpected} for OpenCode-only install`);
+    }
+
+    const ocHome = path.join(tmpRoot, "opencode-home");
+    runInit(["--dir", path.join(tmpRoot, "opencode-global-notes"), "--clients", "open-code", "--scope", "global"], {
+      CODEMEMORY_HOME: ocHome,
+    });
+    const globalSkill = path.join(".config", "opencode", "skills", "codememory", "SKILL.md");
+    assert.ok(exists(ocHome, globalSkill), `Missing ${globalSkill}`);
+    assert.ok(read(ocHome, globalSkill).includes("name: codememory"));
+    for (const unexpected of [".claude", ".cursor", ".codex", ".gemini"]) {
+      assert.ok(!exists(ocHome, unexpected), `Unexpected ${unexpected} for OpenCode-only global install`);
+    }
+
+    const helpOut = runInit(["--help"]).toString("utf-8");
+    assert.ok(helpOut.includes("opencode"), "init --help should list opencode");
   });
 
   it("serves MCP tools, auto-numbers entries, and protects existing notes", async () => {
