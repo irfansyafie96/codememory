@@ -359,4 +359,61 @@ describe("CodeMemory v2 end-to-end suite", () => {
     assert.equal(bomCfg.viewerPort, 8004);
     assert.equal(bomCfg.lastAutoId, 7);
   });
+
+  it("prompts in Git Bash MinTTY and prints a clear notice when non-interactive", () => {
+    // 1. Non-interactive notice & npx follow-up hint (all OSes)
+    const ciCwd = path.join(tmpRoot, "ci-cwd");
+    fs.mkdirSync(ciCwd, { recursive: true });
+    const ciOut = execFileSync(process.execPath, [CLI_PATH, "init"], {
+      cwd: ciCwd,
+      stdio: "pipe",
+      encoding: "utf-8",
+      env: { ...process.env, CI: "true" },
+    });
+    assert.ok(ciOut.includes("Non-interactive terminal detected"), "Should explain non-interactive fallback");
+    assert.ok(ciOut.includes("npx @irfansyafie/codememory@latest init --dir"), "Follow-up hint should use npx");
+    assert.ok(exists(ciCwd, "codememory", "codememory.config.json"));
+    assert.equal(JSON.parse(read(ciCwd, "codememory", "codememory.config.json")).viewerPort, 8000);
+
+    // 2. Git Bash MinTTY interactive prompts & EOF safety (Windows)
+    if (process.platform === "win32") {
+      const minttyCwd = path.join(tmpRoot, "mintty-cwd");
+      const minttyHome = path.join(tmpRoot, "mintty-home");
+      fs.mkdirSync(minttyCwd, { recursive: true });
+      fs.mkdirSync(minttyHome, { recursive: true });
+
+      const minttyEnv = { ...process.env };
+      delete minttyEnv.CI;
+      minttyEnv.TERM_PROGRAM = "mintty";
+      minttyEnv.MSYSTEM = "MINGW64";
+      minttyEnv.CODEMEMORY_HOME = minttyHome;
+
+      const interactiveOut = execFileSync(process.execPath, [CLI_PATH, "init"], {
+        cwd: minttyCwd,
+        input: "my-mem\n8009\ny\n1\n2\n",
+        encoding: "utf-8",
+        env: minttyEnv,
+      });
+      assert.ok(interactiveOut.includes("Where should we put CodeMemory?"), "MinTTY should run interactive prompts");
+      assert.ok(!interactiveOut.includes("Non-interactive terminal detected"), "MinTTY should not print fallback notice");
+      assert.equal(JSON.parse(read(minttyCwd, "my-mem", "codememory.config.json")).viewerPort, 8009);
+      assert.ok(exists(minttyCwd, "my-mem", "issues", "1.md"), "Sample notes choice should be applied");
+      assert.ok(
+        exists(minttyHome, ".gemini", "config", "skills", "codememory", "SKILL.md"),
+        "Antigravity global skill should be installed from interactive choice"
+      );
+
+      // Empty EOF stdin in MinTTY must not hang or abort
+      const eofCwd = path.join(tmpRoot, "mintty-eof");
+      fs.mkdirSync(eofCwd, { recursive: true });
+      execFileSync(process.execPath, [CLI_PATH, "init"], {
+        cwd: eofCwd,
+        input: "",
+        encoding: "utf-8",
+        env: minttyEnv,
+      });
+      assert.ok(exists(eofCwd, "codememory", "codememory.config.json"));
+      assert.equal(JSON.parse(read(eofCwd, "codememory", "codememory.config.json")).viewerPort, 8000);
+    }
+  });
 });

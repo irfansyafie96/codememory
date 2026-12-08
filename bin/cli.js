@@ -3,7 +3,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
-import readline from "readline/promises";
+import readline from "readline";
 import { stdin as input, stdout as output } from "process";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
@@ -408,6 +408,87 @@ function scaffoldNotes(targetDir, includeExamples) {
   copyTemplate(tpl("README.md"), path.join(targetDir, "README.md"));
 }
 
+function isInteractiveTerminal() {
+  if (process.stdin.isTTY) return true;
+  // Git Bash / MSYS2 / Cygwin (MinTTY) on Windows uses named pipes instead of a
+  // Win32 Console, so Node reports stdin.isTTY as undefined even in an interactive shell.
+  if (
+    process.platform === "win32" &&
+    !process.env.CI &&
+    (process.env.TERM_PROGRAM === "mintty" || Boolean(process.env.MSYSTEM))
+  ) {
+    try {
+      const stat = fs.fstatSync(0);
+      return !stat.isFile() && !stat.isCharacterDevice();
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function createPrompter() {
+  const rl = readline.createInterface({ input, output });
+  const queue = [];
+  let waiter = null;
+  let closed = false;
+  let aborted = false;
+
+  rl.on("line", (line) => {
+    if (rl.terminal) rl.setPrompt("");
+    if (waiter) {
+      const { resolve } = waiter;
+      waiter = null;
+      resolve(line);
+    } else {
+      queue.push(line);
+    }
+  });
+
+  rl.on("SIGINT", () => {
+    aborted = true;
+    if (waiter) {
+      const { reject } = waiter;
+      waiter = null;
+      reject(Object.assign(new Error("Aborted"), { code: "ABORT_ERR" }));
+    }
+    rl.close();
+  });
+
+  rl.on("close", () => {
+    closed = true;
+    if (waiter) {
+      const { resolve, reject } = waiter;
+      waiter = null;
+      if (aborted) reject(Object.assign(new Error("Aborted"), { code: "ABORT_ERR" }));
+      else resolve("");
+    }
+  });
+
+  return {
+    ask(prompt) {
+      if (aborted) return Promise.reject(Object.assign(new Error("Aborted"), { code: "ABORT_ERR" }));
+      if (queue.length > 0) {
+        output.write(prompt);
+        return Promise.resolve(queue.shift());
+      }
+      if (closed) return Promise.resolve("");
+      return new Promise((resolve, reject) => {
+        waiter = { resolve, reject };
+        if (rl.terminal) {
+          rl.setPrompt(prompt);
+          rl.prompt();
+        } else {
+          output.write(prompt);
+        }
+      });
+    },
+    close() {
+      rl.close();
+    },
+  };
+}
+
 async function runInit() {
   if (hasFlag("--help") || hasFlag("-h")) {
     printInitHelp();
@@ -415,14 +496,18 @@ async function runInit() {
   }
 
   const dirFlag = getArgValue("--dir");
-  const interactive = !dirFlag && Boolean(process.stdin.isTTY);
+  const interactive = !dirFlag && isInteractiveTerminal();
   const projectRoot = path.resolve(getArgValue("--project-root") || process.cwd());
-  const rl = interactive ? readline.createInterface({ input, output }) : null;
+  const prompter = interactive ? createPrompter() : null;
 
   console.log("\n=======================================================");
   console.log("   🧠 Welcome to CodeMemory Setup");
   console.log("   AI-Native Engineering Memory & Universal MCP Server");
   console.log("=======================================================\n");
+
+  if (!dirFlag && !interactive) {
+    console.log("ℹ️  Non-interactive terminal detected — using defaults (run with --help to see flags).");
+  }
 
   // 1. Notes folder
   let targetDir;
@@ -433,7 +518,7 @@ async function runInit() {
     const isHome = path.resolve(currentDir) === path.resolve(os.homedir());
 
     console.log(`Current directory: ${currentDir}`);
-    const folderAnswer = await rl.question(
+    const folderAnswer = await prompter.ask(
       `\n📁 Where should we put CodeMemory?\n   (Enter a folder name like "notes" or "codememory", or "." for current folder)\n   [default: ./codememory]: `
     );
     const folderChoice = folderAnswer.trim();
@@ -443,7 +528,7 @@ async function runInit() {
     } else if (folderChoice === ".") {
       if (isHome) {
         console.log(`\n⚠️  WARNING: You are in your user home folder (${currentDir}).`);
-        const confirmHome = await rl.question(
+        const confirmHome = await prompter.ask(
           `   Initializing here will create notes folders directly in your home directory.\n   Are you sure? (y/N): `
         );
         if (confirmHome.trim().toLowerCase() !== "y") {
@@ -479,14 +564,14 @@ async function runInit() {
   if (portFlag) {
     port = parsePort(portFlag);
   } else if (interactive) {
-    const portAnswer = (await rl.question(`\n🌐 Book Reader port [${port}]: `)).trim();
+    const portAnswer = (await prompter.ask(`\n🌐 Book Reader port [${port}]: `)).trim();
     if (portAnswer) port = parsePort(portAnswer);
   }
 
   // 3. Sample notes
   let includeExamples = hasFlag("--examples");
   if (interactive && !hasFlag("--examples") && !hasFlag("--no-examples")) {
-    const exAnswer = await rl.question("\n📦 Include sample demo notes to preview the Book Reader? (y/N): ");
+    const exAnswer = await prompter.ask("\n📦 Include sample demo notes to preview the Book Reader? (y/N): ");
     includeExamples = exAnswer.trim().toLowerCase() === "y";
   }
 
@@ -500,7 +585,7 @@ async function runInit() {
     const detected = detectClients(projectRoot);
     console.log("\n🤖 Which AI tools do you use? (detected ones are marked)");
     CLIENTS.forEach((c, i) => console.log(`   [${i + 1}] ${c.label}${detected[c.id] ? "  (detected)" : ""}`));
-    const ans = (await rl.question("   Numbers separated by commas, Enter = detected ones, 'none' to skip: ")).trim().toLowerCase();
+    const ans = (await prompter.ask("   Numbers separated by commas, Enter = detected ones, 'none' to skip: ")).trim().toLowerCase();
     if (ans === "") {
       clientIds = CLIENTS.filter((c) => detected[c.id]).map((c) => c.id);
     } else {
@@ -517,12 +602,12 @@ async function runInit() {
       console.log(`\n📍 Where should the skill be installed?`);
       console.log(`   [1] This project (${projectRoot})  (default)`);
       console.log(`   [2] Globally for me (${HOME_DIR})`);
-      const scopeAns = (await rl.question("   Choose [1-2]: ")).trim();
+      const scopeAns = (await prompter.ask("   Choose [1-2]: ")).trim();
       if (scopeAns === "2") scope = "global";
     }
   }
 
-  if (rl) rl.close();
+  if (prompter) prompter.close();
 
   console.log(`\n⚙️  Initializing CodeMemory...`);
   console.log(`📂 Target directory: ${targetDir}\n`);
@@ -596,7 +681,7 @@ async function runInit() {
     installed.forEach((line) => console.log(`   - ${line}`));
   } else {
     console.log(`   - None installed. The MCP server already sends the workflow rules to your AI on connect.`);
-    console.log(`   - To also install the skill: codememory init --dir "${targetDir}" --clients all --scope global`);
+    console.log(`   - To also install the skill: npx @irfansyafie/codememory@latest init --dir "${targetDir}" --clients all --scope global`);
   }
   console.log(`\n4. 💡 How logging works:`);
   console.log(`   After a fix or feature, your AI will PROPOSE what to save and wait for your approval.`);
