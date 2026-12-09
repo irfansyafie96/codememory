@@ -48,10 +48,26 @@ npx @irfansyafie/codememory@latest init
 npx @irfansyafie/codememory@latest init --dir ./codememory
 npx @irfansyafie/codememory@latest init --dir ./codememory --port 8003 --examples
 npx @irfansyafie/codememory@latest init --dir ./codememory --clients claude,cursor,codex,antigravity,opencode --scope project
+npx @irfansyafie/codememory@latest init --global
 
 # Or direct from GitHub:
 npx -y github:irfansyafie96/codememory init
 ```
+
+---
+
+## 📍 Where Each File Is Installed (and Why)
+
+AI coding assistants only discover rules and skills at standard project-root or user-home locations—anything tucked inside `.codememory/` or a subfolder is ignored. `codememory init` therefore resolves the **project root** automatically (the nearest ancestor containing `.git`, or your current folder—and **never** `.codememory` itself):
+
+| What | Default Path | Why It Lives Here |
+| :--- | :--- | :--- |
+| **Engineering Notes** | `<project root>/codememory/` *(or `<project root>/.codememory/codememory/` when initialized from inside `.codememory/`, or any `--dir <path>`)* | Plain Markdown notes & Book Reader live wherever you store them; the MCP server (`--dir`) and `AGENTS.md` pointer reference this path. |
+| **AI Skill** | **Project (default):** `<project root>/.agents/skills/codememory/SKILL.md`<br>**Global (`--global`):** `C:\Users\<user>\.agents\skills\codememory\SKILL.md` (Windows) or `~/.agents/skills/codememory/SKILL.md` (macOS/Linux) | Standard Agent Skills discovery path for Antigravity and Codex (use `--clients` to also install client-specific paths for Claude Code, Cursor, or OpenCode). |
+| **Rules Pointer** | `<project root>/AGENTS.md` *(between `<!-- codememory:start -->` and `<!-- codememory:end -->`)* | Agents load rules from the project root `AGENTS.md`. Created if missing, updated in place if markers exist, or appended at the end without touching your existing rules; re-running `init` is idempotent. |
+
+* **Running from a subfolder or `.codememory/`:** `init` walks up to your `.git` root (and strips any `.codememory` segment) so `AGENTS.md` and `.agents/skills/` always land at the project root.
+* **Automatic repair:** If an older install placed `.codememory/AGENTS.md` or `.codememory/.agents/skills/...`, re-running `init` migrates them to the project root automatically without clobbering existing rules (and preserves any custom content outside CodeMemory markers).
 
 ---
 
@@ -204,7 +220,7 @@ CodeMemory runs via `npx` and installs nothing globally unless you installed it 
 1. **Disconnect the MCP server:** Remove the `"codememory"` entry from your AI assistant's config (`mcp_config.json`, Cursor MCP Settings, or `opencode.json`).
 2. **Remove installed skills & rules** *(only if you installed them via `--clients` during `init`)*:
    - **Project scope:** Delete `.agents/skills/codememory/`, `.claude/skills/codememory/`, `.cursor/skills/codememory/`, `.opencode/skills/codememory/`, and `.cursor/rules/codememory.mdc`. In `AGENTS.md` / `CLAUDE.md`, remove the block between `<!-- codememory:start -->` and `<!-- codememory:end -->`.
-   - **Global scope:** Delete the `codememory/` folder from `~/.gemini/config/skills/`, `~/.claude/skills/`, `~/.cursor/skills/`, `~/.codex/skills/`, or `~/.config/opencode/skills/`.
+   - **Global scope:** Delete the `codememory/` folder from `~/.agents/skills/`, `~/.claude/skills/`, `~/.cursor/skills/`, `~/.codex/skills/`, or `~/.config/opencode/skills/`.
 3. **Notes folder (optional):** Your `./codememory` folder is plain Markdown — keep it for reference, or delete it if you no longer need the notes.
 4. **Book Reader (optional):** If you opened the Book Reader and don't use MkDocs elsewhere, run `pip uninstall mkdocs-material`.
 
