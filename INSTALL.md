@@ -1,6 +1,6 @@
 # Installing CodeMemory with an AI Coding Assistant
 
-Follow these instructions step-by-step to install and configure **CodeMemory** (`@irfansyafie/codememory`) for the user's current project. These steps work across **Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, and **OpenCode**.
+Follow these instructions step-by-step to install and configure **CodeMemory** (`@irfansyafie/codememory`) for the user's current project. These steps work across **Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **OpenCode**, and **Freebuff / Codebuff**.
 
 ---
 
@@ -15,6 +15,7 @@ Follow these instructions step-by-step to install and configure **CodeMemory** (
    - Cursor → `cursor`
    - OpenAI Codex CLI → `codex`
    - OpenCode → `opencode`
+   - Freebuff / Codebuff → `freebuff`
 
 ---
 
@@ -25,6 +26,7 @@ Before running the installer, ask the user (and accept Enter / defaults if they 
 1. **Notes folder location:**
    - `<project-root>/codememory` *(default — visible folder, easy to open `open-book.bat` / `open-book.sh`)*
    - `<project-root>/.codememory` *(hidden dotfolder — keeps repo root clean)*
+   - *(Note: If the user already has an existing CodeMemory notes folder they want to connect, point `--dir` at that existing folder instead of creating a duplicate one.)*
 2. **Skill installation scope:**
    - **This project** *(default)* — installs into the project root (e.g., `.agents/skills/codememory/SKILL.md`).
    - **Global** (`--global`) — installs into the user's home skills folder (`C:\Users\<user>\.agents\skills\codememory\SKILL.md` on Windows, `~/.agents/skills/codememory/SKILL.md` on macOS/Linux) while still adding the project rules pointer to `<project-root>/AGENTS.md`.
@@ -58,6 +60,8 @@ What `init` automatically does:
 ## Step 4: Configure the MCP Server for Your Harness
 
 Use the **absolute path** to `<notes-path>` for `--dir`. **Always merge** the `codememory` entry into the existing config file—never overwrite other configured MCP servers. *(If the config file lives outside your writable workspace and you cannot edit it directly, show the user the exact JSON/TOML block and file path to paste.)*
+
+> **Important:** Configure **your own** harness's MCP file—do not assume you share another tool's config file (for example, **Freebuff** reads `~/.agents/mcp.json` and `.agents/mcp.json`, **not** Antigravity's `~/.gemini/config/mcp_config.json`).
 
 ### Antigravity / Claude Desktop
 File: `~/.gemini/config/mcp_config.json` (Antigravity) or Claude Desktop's `claude_desktop_config.json`:
@@ -136,7 +140,30 @@ File: `opencode.json` (project root or `~/.config/opencode/opencode.json`):
 }
 ```
 
-> **Windows tip:** If a GUI app fails to spawn `"npx"`, replace `"npx"` with `"npx.cmd"`.
+### Freebuff / Codebuff
+File: `~/.agents/mcp.json` (user/global) or `<project-root>/.agents/mcp.json` (project):
+
+```json
+{
+  "mcpServers": {
+    "codememory": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@irfansyafie/codememory@latest",
+        "--dir",
+        "<absolute-notes-path>"
+      ],
+      "env": {}
+    }
+  }
+}
+```
+
+*(On Windows, if direct `"npx"` fails to spawn from the Freebuff/Codebuff desktop app, use `"command": "cmd.exe"` with `"args": ["/c", "npx", "-y", "@irfansyafie/codememory@latest", "--dir", "<absolute-notes-path>"]`. If manually edited `.agents/mcp.json` entries don't load after a restart, add or approve the server directly in Freebuff's MCP settings UI.)*
+
+> **Windows tip:** If a GUI app fails to spawn `"npx"`, replace `"npx"` with `"npx.cmd"` (or `"cmd.exe"` + `"/c", "npx"` for Freebuff).
 
 ---
 
