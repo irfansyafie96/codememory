@@ -58,6 +58,13 @@ const CLIENTS = [
     globalSkill: [".config", "opencode", "skills", "codememory", "SKILL.md"],
     pointer: { kind: "block", file: "AGENTS.md" },
   },
+  {
+    id: "freebuff",
+    label: "Freebuff",
+    projectSkill: [".agents", "skills", "codememory", "SKILL.md"],
+    globalSkill: [".agents", "skills", "codememory", "SKILL.md"],
+    pointer: { kind: "block", file: "AGENTS.md" },
+  },
 ];
 
 const CLIENT_ALIASES = {
@@ -67,6 +74,7 @@ const CLIENT_ALIASES = {
   "codex-cli": "codex",
   openai: "codex",
   "open-code": "opencode",
+  codebuff: "freebuff",
 };
 
 function getArgValue(flag) {
@@ -166,6 +174,7 @@ function detectClients(projectRoot) {
       has(projectRoot, "opencode.json") ||
       has(projectRoot, "opencode.jsonc") ||
       has(HOME_DIR, ".config", "opencode"),
+    freebuff: has(HOME_DIR, ".agents", "mcp.json") || has(projectRoot, ".agents", "mcp.json"),
   };
 }
 
@@ -323,7 +332,7 @@ Usage: codememory init [options]
   --dir <path>              Notes folder to create (default: <project-root>/codememory)
   --port <number>           Book Reader port, 1024-65535 (default ${DEFAULT_PORT})
   --examples                Include sample demo notes (default: clean skeleton)
-  --clients <list>          antigravity,claude,cursor,codex,opencode | all | none (default: antigravity)
+  --clients <list>          antigravity,claude,cursor,codex,opencode,freebuff | all | none (default: antigravity)
   --scope <project|global>  Where to install the skill (default: project)
   --global                  Shorthand for --scope global (installs skill to user ~/.agents/skills)
   --project-root <path>     Project root for skills & AGENTS.md (default: nearest .git ancestor, never .codememory)
