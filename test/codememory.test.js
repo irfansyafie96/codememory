@@ -219,6 +219,48 @@ describe("CodeMemory v2 end-to-end suite", () => {
     assert.ok(helpOut.includes("--global"), "init --help should document --global");
   });
 
+  it("installs the skill for Freebuff and Codebuff alias", () => {
+    const fbProject = path.join(tmpRoot, "freebuff-project");
+    const fbSandboxHome = path.join(tmpRoot, "freebuff-sandbox-home");
+    fs.mkdirSync(fbProject, { recursive: true });
+    fs.mkdirSync(fbSandboxHome, { recursive: true });
+
+    const fbOut = runInit(
+      [
+        "--dir", path.join(tmpRoot, "freebuff-notes"),
+        "--clients", "freebuff",
+        "--scope", "project",
+        "--project-root", fbProject,
+      ],
+      { cwd: fbProject, env: { CODEMEMORY_HOME: fbSandboxHome } }
+    ).toString("utf-8");
+
+    assert.ok(!fbOut.includes("Unknown AI client"), "freebuff must be recognized as a client");
+    assert.ok(fbOut.includes("Freebuff:"), "Should report Freebuff install lines");
+    assert.ok(exists(fbProject, ".agents", "skills", "codememory", "SKILL.md"));
+    assert.ok(read(fbProject, ".agents", "skills", "codememory", "SKILL.md").includes("name: codememory"));
+    assert.ok(exists(fbProject, "AGENTS.md"));
+    assert.ok(read(fbProject, "AGENTS.md").includes("codememory:start"));
+
+    const fbHome = path.join(tmpRoot, "freebuff-home");
+    const fbGlobalProj = path.join(tmpRoot, "freebuff-global-proj");
+    fs.mkdirSync(fbHome, { recursive: true });
+    fs.mkdirSync(fbGlobalProj, { recursive: true });
+
+    const cbOut = runInit(
+      ["--dir", path.join(tmpRoot, "freebuff-global-notes"), "--clients", "codebuff", "--global"],
+      { cwd: fbGlobalProj, env: { CODEMEMORY_HOME: fbHome } }
+    ).toString("utf-8");
+
+    assert.ok(!cbOut.includes("Unknown AI client"), "codebuff alias must be recognized");
+    assert.ok(exists(fbHome, ".agents", "skills", "codememory", "SKILL.md"));
+    assert.ok(read(fbHome, ".agents", "skills", "codememory", "SKILL.md").includes("name: codememory"));
+    assert.ok(!exists(fbHome, "AGENTS.md"), "Global home must not get AGENTS.md");
+
+    const helpOut = runInit(["--help"]).toString("utf-8");
+    assert.ok(helpOut.includes("freebuff"), "init --help should list freebuff");
+  });
+
   it("installs into empty project, preserves existing AGENTS.md, and is idempotent across reruns", () => {
     const fakeHome = path.join(tmpRoot, "idempotent-home");
     const emptyProj = path.join(tmpRoot, "empty-proj");

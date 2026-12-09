@@ -10,7 +10,7 @@
 
 **Local-first, AI-native engineering memory & Universal Model Context Protocol (MCP) server.**
 
-Stop solving the same bugs twice. Give your AI coding assistants (Antigravity, Cursor, Claude Code, OpenAI Codex CLI, OpenCode) a persistent, local engineering second brain for bugs, features, design decisions, and safe SQL patches.
+Stop solving the same bugs twice. Give your AI coding assistants (Antigravity, Cursor, Claude Code, OpenAI Codex CLI, OpenCode, Freebuff) a persistent, local engineering second brain for bugs, features, design decisions, and safe SQL patches.
 
 ---
 
@@ -29,7 +29,7 @@ Stop solving the same bugs twice. Give your AI coding assistants (Antigravity, C
 * 🎯 **One Unified Layout:** Clean skeleton by default — works for both bug fixing and building features. Empty optional sections (`patches/`, `queries/`) stay hidden in the Book Reader until you use them.
 * 🤝 **Propose-First Logging:** After fixing a bug or finishing a feature, the AI proposes what should be saved and waits for your approval instead of writing files on its own instinct.
 * 🔢 **Auto-Numbering or Real Tracker IDs:** Omit `id` and entries auto-number sequentially (`1`, `2`, `3`...), or pass your real issue/ticket ID (`#12`, `286705`, `PROJ-42`).
-* 🧩 **Multi-Client Skill Installer:** Detects and installs the unified `SKILL.md` into official paths for **Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, and **OpenCode** (plus delivers rules automatically over MCP `instructions`).
+* 🧩 **Multi-Client Skill Installer:** Detects and installs the unified `SKILL.md` into official paths for **Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **OpenCode**, and **Freebuff** (plus delivers rules automatically over MCP `instructions`).
 * 🛡️ **3-Step SQL Patch Standard:** Enforces `PRE-CHECK`, `EXECUTE`, and `POST-CHECK` verification on all database scripts.
 * 📖 **Interactive Book Reader:** Turns your Markdown notes and Mermaid diagrams into a searchable local web book (MkDocs Material, forward-compatible with Zensical 2027+) with a configurable `viewerPort`.
 * 🔒 **100% Local & Private:** Zero cloud tracking, zero external telemetry. Everything stays plain Markdown inside your folder.
@@ -40,7 +40,7 @@ Stop solving the same bugs twice. Give your AI coding assistants (Antigravity, C
 
 ### Option 1: Let Your AI Assistant Install It
 
-Tell your AI coding assistant (**Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, or **OpenCode**):
+Tell your AI coding assistant (**Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, **OpenCode**, or **Freebuff**):
 
 ```text
 Fetch and follow instructions from https://raw.githubusercontent.com/irfansyafie96/codememory/main/INSTALL.md
@@ -59,7 +59,7 @@ npx @irfansyafie/codememory@latest init
 # Non-interactive examples:
 npx @irfansyafie/codememory@latest init --dir ./codememory
 npx @irfansyafie/codememory@latest init --dir ./codememory --port 8003 --examples
-npx @irfansyafie/codememory@latest init --dir ./codememory --clients claude,cursor,codex,antigravity,opencode --scope project
+npx @irfansyafie/codememory@latest init --dir ./codememory --clients claude,cursor,codex,antigravity,opencode,freebuff --scope project
 npx @irfansyafie/codememory@latest init --global
 
 # Or direct from GitHub:
@@ -146,7 +146,21 @@ Add this to your OpenCode configuration (`opencode.json`):
   }
 }
 ```
-*(On Windows, if needed, you can use `"npx.cmd"` instead of `"npx"`).*
+### Freebuff / Codebuff
+Add this to `~/.agents/mcp.json` (user) or `.agents/mcp.json` (project):
+```json
+{
+  "mcpServers": {
+    "codememory": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@irfansyafie/codememory@latest", "--dir", "/absolute/path/to/codememory"],
+      "env": {}
+    }
+  }
+}
+```
+*(On Windows, if needed, you can use `"npx.cmd"` instead of `"npx"`, or `"cmd.exe"` with `["/c", "npx", ...]` for Freebuff).*
 
 ---
 
