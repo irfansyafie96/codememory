@@ -38,6 +38,18 @@ Stop solving the same bugs twice. Give your AI coding assistants (Antigravity, C
 
 ## 🚀 Quick Start
 
+### Option 1: Let Your AI Assistant Install It
+
+Tell your AI coding assistant (**Antigravity**, **Claude Code**, **Cursor**, **OpenAI Codex CLI**, or **OpenCode**):
+
+```text
+Fetch and follow instructions from https://raw.githubusercontent.com/irfansyafie96/codememory/main/INSTALL.md
+```
+
+Detailed instructions: [INSTALL.md](INSTALL.md)
+
+### Option 2: Run the CLI Directly
+
 Initialize CodeMemory in seconds using `npx`:
 
 ```bash
