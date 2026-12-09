@@ -786,10 +786,12 @@ async function runInit() {
   console.log(
     JSON.stringify(
       {
-        codememory: {
-          type: "local",
-          command: ["npx", "-y", "@irfansyafie/codememory@latest", "--dir", targetDir],
-          enabled: true,
+        mcp: {
+          codememory: {
+            type: "local",
+            command: ["npx", "-y", "@irfansyafie/codememory@latest", "--dir", targetDir],
+            enabled: true,
+          },
         },
       },
       null,

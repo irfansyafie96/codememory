@@ -178,12 +178,19 @@ describe("CodeMemory v2 end-to-end suite", () => {
   it("installs the skill for OpenCode-only projects and global alias", () => {
     const ocProject = path.join(tmpRoot, "opencode-project");
     fs.mkdirSync(ocProject, { recursive: true });
-    runInit([
+    const ocOut = runInit([
       "--dir", path.join(tmpRoot, "opencode-notes"),
       "--clients", "opencode",
       "--scope", "project",
       "--project-root", ocProject,
-    ]);
+    ]).toString("utf-8");
+
+    const ocMatch = ocOut.match(/For OpenCode \(opencode\.json\):\r?\n(\{[\s\S]*?\r?\n\})/);
+    assert.ok(ocMatch, "Should print opencode.json config snippet");
+    const ocConfig = JSON.parse(ocMatch[1]);
+    assert.equal(ocConfig.mcp?.codememory?.type, "local");
+    assert.equal(ocConfig.mcp?.codememory?.enabled, true);
+    assert.ok(Array.isArray(ocConfig.mcp?.codememory?.command));
 
     assert.ok(exists(ocProject, ".opencode", "skills", "codememory", "SKILL.md"));
     assert.ok(read(ocProject, ".opencode", "skills", "codememory", "SKILL.md").includes("name: codememory"));
