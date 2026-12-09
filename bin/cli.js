@@ -3,7 +3,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
-import readline from "readline/promises";
+import readline from "readline";
 import { stdin as input, stdout as output } from "process";
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
@@ -27,7 +27,7 @@ const CLIENTS = [
     id: "antigravity",
     label: "Antigravity",
     projectSkill: [".agents", "skills", "codememory", "SKILL.md"],
-    globalSkill: [".gemini", "config", "skills", "codememory", "SKILL.md"],
+    globalSkill: [".agents", "skills", "codememory", "SKILL.md"],
     pointer: { kind: "block", file: "AGENTS.md" },
   },
   {
@@ -122,10 +122,42 @@ function parseClients(value) {
   return ids;
 }
 
+function stripCodememoryAncestor(dir) {
+  const resolved = path.resolve(dir);
+  const { root } = path.parse(resolved);
+  const rel = resolved.slice(root.length);
+  if (!rel) return resolved;
+  const segments = rel.split(path.sep).filter(Boolean);
+  const cmIdx = segments.findIndex((seg) => seg.toLowerCase() === ".codememory");
+  if (cmIdx === -1) return resolved;
+  return cmIdx === 0 ? root : path.join(root, ...segments.slice(0, cmIdx));
+}
+
+function isInsideCodememory(dir) {
+  return stripCodememoryAncestor(dir) !== path.resolve(dir);
+}
+
+function resolveProjectRoot(cwd = process.cwd(), explicitRoot = null) {
+  if (explicitRoot) return stripCodememoryAncestor(explicitRoot);
+  const base = stripCodememoryAncestor(cwd);
+  let cur = base;
+  while (true) {
+    if (fs.existsSync(path.join(cur, ".git"))) return cur;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return base;
+}
+
 function detectClients(projectRoot) {
   const has = (...p) => fs.existsSync(path.join(...p));
   return {
-    antigravity: has(HOME_DIR, ".gemini") || has(projectRoot, ".agents") || has(projectRoot, "GEMINI.md"),
+    antigravity:
+      has(HOME_DIR, ".gemini") ||
+      has(HOME_DIR, ".agents") ||
+      has(projectRoot, ".agents") ||
+      has(projectRoot, "GEMINI.md"),
     claude: has(projectRoot, ".claude") || has(projectRoot, "CLAUDE.md") || has(HOME_DIR, ".claude"),
     cursor: has(projectRoot, ".cursor"),
     codex: has(projectRoot, "AGENTS.md") || has(HOME_DIR, ".codex"),
@@ -155,21 +187,100 @@ function upsertBlock(file, body) {
     return;
   }
   const text = fs.readFileSync(file, "utf-8");
+  if (text.trim().length === 0) {
+    fs.writeFileSync(file, block, "utf-8");
+    return;
+  }
   const start = text.indexOf(MARK_START);
   const end = text.indexOf(MARK_END);
   if (start !== -1 && end !== -1 && end > start) {
     const after = text.slice(end + MARK_END.length).replace(/^\r?\n/, "");
     fs.writeFileSync(file, text.slice(0, start) + block + after, "utf-8");
   } else {
-    const sep = text.endsWith("\n") ? "\n" : "\n\n";
+    const sep = text.endsWith("\n\n") || text.endsWith("\r\n\r\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
     fs.writeFileSync(file, text + sep + block, "utf-8");
   }
+}
+
+function repairMisplacedFiles(projectRoot, { scope, notesDir }) {
+  const actions = [];
+  const warnings = [];
+  const cmDir = path.join(projectRoot, ".codememory");
+  if (!fs.existsSync(cmDir)) return { actions, warnings };
+
+  // 1. Repair misplaced skill at .codememory/.agents/skills/codememory/SKILL.md
+  const oldSkill = path.join(cmDir, ".agents", "skills", "codememory", "SKILL.md");
+  if (fs.existsSync(oldSkill)) {
+    if (scope === "project") {
+      const targetSkill = path.join(projectRoot, ".agents", "skills", "codememory", "SKILL.md");
+      if (!fs.existsSync(targetSkill)) {
+        fs.mkdirSync(path.dirname(targetSkill), { recursive: true });
+        fs.copyFileSync(oldSkill, targetSkill);
+      }
+      fs.unlinkSync(oldSkill);
+      actions.push(`Migrated misplaced skill from ${oldSkill} -> ${targetSkill}`);
+    } else {
+      fs.unlinkSync(oldSkill);
+      actions.push(`Removed misplaced skill ${oldSkill} (replaced by global skill)`);
+    }
+
+    for (const dir of [
+      path.join(cmDir, ".agents", "skills", "codememory"),
+      path.join(cmDir, ".agents", "skills"),
+      path.join(cmDir, ".agents"),
+    ]) {
+      try {
+        if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+          fs.rmdirSync(dir);
+        }
+      } catch {}
+    }
+
+    const oldSkillsRoot = path.join(cmDir, ".agents", "skills");
+    if (fs.existsSync(oldSkillsRoot) && fs.readdirSync(oldSkillsRoot).length > 0) {
+      warnings.push(
+        `Warning: Other skills remain in ${oldSkillsRoot} — move them to ${path.join(projectRoot, ".agents", "skills")} so AI agents can discover them.`
+      );
+    }
+  }
+
+  // 2. Repair misplaced rules at .codememory/AGENTS.md
+  const oldAgents = path.join(cmDir, "AGENTS.md");
+  if (fs.existsSync(oldAgents)) {
+    const text = fs.readFileSync(oldAgents, "utf-8");
+    const start = text.indexOf(MARK_START);
+    const end = text.indexOf(MARK_END);
+    if (start !== -1 && end !== -1 && end > start) {
+      const rootAgents = path.join(projectRoot, "AGENTS.md");
+      if (path.resolve(projectRoot) !== path.resolve(HOME_DIR)) {
+        upsertBlock(rootAgents, pointerBody(notesDir));
+      }
+      const remainder = (text.slice(0, start) + text.slice(end + MARK_END.length)).trim();
+      if (remainder.length === 0) {
+        fs.unlinkSync(oldAgents);
+        actions.push(`Migrated CodeMemory rules from ${oldAgents} -> ${rootAgents} and cleaned up old file`);
+      } else {
+        fs.writeFileSync(oldAgents, remainder + "\n", "utf-8");
+        actions.push(`Migrated CodeMemory block from ${oldAgents} -> ${rootAgents}`);
+        warnings.push(
+          `Warning: Custom content remains in ${oldAgents} (kept intact). Move it to ${rootAgents} so AI agents load it.`
+        );
+      }
+    } else {
+      warnings.push(
+        `Warning: Found ${oldAgents} without CodeMemory markers — left untouched (AI agents only load ${path.join(projectRoot, "AGENTS.md")}).`
+      );
+    }
+  }
+
+  return { actions, warnings };
 }
 
 function installClients(ids, scope, projectRoot, notesDir) {
   const skillSrc = path.join(ROOT_DIR, "skills", "codememory", "SKILL.md");
   const done = new Set();
   const report = [];
+  const writeRules = path.resolve(projectRoot) !== path.resolve(HOME_DIR);
   for (const id of ids) {
     const client = CLIENTS.find((c) => c.id === id);
     if (!client) continue;
@@ -181,7 +292,7 @@ function installClients(ids, scope, projectRoot, notesDir) {
       done.add(skillDst);
       report.push(`${client.label}: skill -> ${skillDst}`);
     }
-    if (scope === "project") {
+    if (writeRules) {
       const pointerDst = path.join(projectRoot, ...client.pointer.file.split("/"));
       if (!done.has(pointerDst)) {
         if (client.pointer.kind === "mdc") {
@@ -209,12 +320,13 @@ Usage: codememory init [options]
   With no --dir the command asks questions interactively.
   With --dir it runs fully non-interactive using only the flags below.
 
-  --dir <path>              Notes folder to create (default when non-interactive: ./codememory)
+  --dir <path>              Notes folder to create (default: <project-root>/codememory)
   --port <number>           Book Reader port, 1024-65535 (default ${DEFAULT_PORT})
   --examples                Include sample demo notes (default: clean skeleton)
-  --clients <list>          antigravity,claude,cursor,codex,opencode | all | none (default: none)
+  --clients <list>          antigravity,claude,cursor,codex,opencode | all | none (default: antigravity)
   --scope <project|global>  Where to install the skill (default: project)
-  --project-root <path>     Project root used by --scope project (default: current folder)
+  --global                  Shorthand for --scope global (installs skill to user ~/.agents/skills)
+  --project-root <path>     Project root for skills & AGENTS.md (default: nearest .git ancestor, never .codememory)
 `);
 }
 
@@ -408,6 +520,87 @@ function scaffoldNotes(targetDir, includeExamples) {
   copyTemplate(tpl("README.md"), path.join(targetDir, "README.md"));
 }
 
+function isInteractiveTerminal() {
+  if (process.stdin.isTTY) return true;
+  // Git Bash / MSYS2 / Cygwin (MinTTY) on Windows uses named pipes instead of a
+  // Win32 Console, so Node reports stdin.isTTY as undefined even in an interactive shell.
+  if (
+    process.platform === "win32" &&
+    !process.env.CI &&
+    (process.env.TERM_PROGRAM === "mintty" || Boolean(process.env.MSYSTEM))
+  ) {
+    try {
+      const stat = fs.fstatSync(0);
+      return !stat.isFile() && !stat.isCharacterDevice();
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function createPrompter() {
+  const rl = readline.createInterface({ input, output });
+  const queue = [];
+  let waiter = null;
+  let closed = false;
+  let aborted = false;
+
+  rl.on("line", (line) => {
+    if (rl.terminal) rl.setPrompt("");
+    if (waiter) {
+      const { resolve } = waiter;
+      waiter = null;
+      resolve(line);
+    } else {
+      queue.push(line);
+    }
+  });
+
+  rl.on("SIGINT", () => {
+    aborted = true;
+    if (waiter) {
+      const { reject } = waiter;
+      waiter = null;
+      reject(Object.assign(new Error("Aborted"), { code: "ABORT_ERR" }));
+    }
+    rl.close();
+  });
+
+  rl.on("close", () => {
+    closed = true;
+    if (waiter) {
+      const { resolve, reject } = waiter;
+      waiter = null;
+      if (aborted) reject(Object.assign(new Error("Aborted"), { code: "ABORT_ERR" }));
+      else resolve("");
+    }
+  });
+
+  return {
+    ask(prompt) {
+      if (aborted) return Promise.reject(Object.assign(new Error("Aborted"), { code: "ABORT_ERR" }));
+      if (queue.length > 0) {
+        output.write(prompt);
+        return Promise.resolve(queue.shift());
+      }
+      if (closed) return Promise.resolve("");
+      return new Promise((resolve, reject) => {
+        waiter = { resolve, reject };
+        if (rl.terminal) {
+          rl.setPrompt(prompt);
+          rl.prompt();
+        } else {
+          output.write(prompt);
+        }
+      });
+    },
+    close() {
+      rl.close();
+    },
+  };
+}
+
 async function runInit() {
   if (hasFlag("--help") || hasFlag("-h")) {
     printInitHelp();
@@ -415,51 +608,60 @@ async function runInit() {
   }
 
   const dirFlag = getArgValue("--dir");
-  const interactive = !dirFlag && Boolean(process.stdin.isTTY);
-  const projectRoot = path.resolve(getArgValue("--project-root") || process.cwd());
-  const rl = interactive ? readline.createInterface({ input, output }) : null;
+  const globalFlag = hasFlag("--global");
+  const interactive = !dirFlag && isInteractiveTerminal();
+  const projectRoot = resolveProjectRoot(process.cwd(), getArgValue("--project-root"));
+  const prompter = interactive ? createPrompter() : null;
 
   console.log("\n=======================================================");
   console.log("   🧠 Welcome to CodeMemory Setup");
   console.log("   AI-Native Engineering Memory & Universal MCP Server");
   console.log("=======================================================\n");
 
+  if (!dirFlag && !interactive) {
+    console.log("ℹ️  Non-interactive terminal detected — using defaults (run with --help to see flags).");
+  }
+
   // 1. Notes folder
   let targetDir;
+  const defaultNotesBase = isInsideCodememory(process.cwd()) ? process.cwd() : projectRoot;
   if (dirFlag) {
     targetDir = path.resolve(dirFlag);
   } else if (interactive) {
     const currentDir = process.cwd();
-    const isHome = path.resolve(currentDir) === path.resolve(os.homedir());
+    const isHome = path.resolve(defaultNotesBase) === path.resolve(os.homedir());
 
     console.log(`Current directory: ${currentDir}`);
-    const folderAnswer = await rl.question(
+    if (path.resolve(projectRoot) !== path.resolve(currentDir)) {
+      console.log(`Project root:      ${projectRoot}`);
+    }
+    const folderAnswer = await prompter.ask(
       `\n📁 Where should we put CodeMemory?\n   (Enter a folder name like "notes" or "codememory", or "." for current folder)\n   [default: ./codememory]: `
     );
     const folderChoice = folderAnswer.trim();
 
     if (!folderChoice) {
-      targetDir = path.resolve(currentDir, "codememory");
+      targetDir = path.resolve(defaultNotesBase, "codememory");
     } else if (folderChoice === ".") {
       if (isHome) {
         console.log(`\n⚠️  WARNING: You are in your user home folder (${currentDir}).`);
-        const confirmHome = await rl.question(
+        const confirmHome = await prompter.ask(
           `   Initializing here will create notes folders directly in your home directory.\n   Are you sure? (y/N): `
         );
         if (confirmHome.trim().toLowerCase() !== "y") {
           console.log(`   Safe choice! Defaulting to dedicated folder: ./codememory`);
-          targetDir = path.resolve(currentDir, "codememory");
+          targetDir = path.resolve(defaultNotesBase, "codememory");
         } else {
-          targetDir = currentDir;
+          targetDir = defaultNotesBase;
         }
       } else {
-        targetDir = currentDir;
+        targetDir = defaultNotesBase;
       }
     } else {
-      targetDir = path.resolve(currentDir, folderChoice);
+      targetDir = path.resolve(defaultNotesBase, folderChoice);
     }
   } else {
-    targetDir = path.resolve(process.cwd(), "codememory");
+    targetDir = path.resolve(defaultNotesBase, "codememory");
   }
 
   if (getArgValue("--type")) {
@@ -479,20 +681,20 @@ async function runInit() {
   if (portFlag) {
     port = parsePort(portFlag);
   } else if (interactive) {
-    const portAnswer = (await rl.question(`\n🌐 Book Reader port [${port}]: `)).trim();
+    const portAnswer = (await prompter.ask(`\n🌐 Book Reader port [${port}]: `)).trim();
     if (portAnswer) port = parsePort(portAnswer);
   }
 
   // 3. Sample notes
   let includeExamples = hasFlag("--examples");
   if (interactive && !hasFlag("--examples") && !hasFlag("--no-examples")) {
-    const exAnswer = await rl.question("\n📦 Include sample demo notes to preview the Book Reader? (y/N): ");
+    const exAnswer = await prompter.ask("\n📦 Include sample demo notes to preview the Book Reader? (y/N): ");
     includeExamples = exAnswer.trim().toLowerCase() === "y";
   }
 
   // 4. AI client skills (detect, then confirm - never silent)
   let clientIds = [];
-  let scope = (getArgValue("--scope") || "").toLowerCase();
+  let scope = (getArgValue("--scope") || (globalFlag ? "global" : "")).toLowerCase();
   const clientsFlag = getArgValue("--clients");
   if (clientsFlag !== null) {
     clientIds = parseClients(clientsFlag);
@@ -500,7 +702,7 @@ async function runInit() {
     const detected = detectClients(projectRoot);
     console.log("\n🤖 Which AI tools do you use? (detected ones are marked)");
     CLIENTS.forEach((c, i) => console.log(`   [${i + 1}] ${c.label}${detected[c.id] ? "  (detected)" : ""}`));
-    const ans = (await rl.question("   Numbers separated by commas, Enter = detected ones, 'none' to skip: ")).trim().toLowerCase();
+    const ans = (await prompter.ask("   Numbers separated by commas, Enter = detected ones, 'none' to skip: ")).trim().toLowerCase();
     if (ans === "") {
       clientIds = CLIENTS.filter((c) => detected[c.id]).map((c) => c.id);
     } else {
@@ -510,6 +712,8 @@ async function runInit() {
         .map((s) => (/^[1-9]$/.test(s) && CLIENTS[Number(s) - 1] ? CLIENTS[Number(s) - 1].id : s));
       clientIds = parseClients(tokens.join(","));
     }
+  } else if (!dirFlag || globalFlag) {
+    clientIds = ["antigravity"];
   }
   if (clientIds.length > 0 && !["project", "global"].includes(scope)) {
     scope = "project";
@@ -517,12 +721,12 @@ async function runInit() {
       console.log(`\n📍 Where should the skill be installed?`);
       console.log(`   [1] This project (${projectRoot})  (default)`);
       console.log(`   [2] Globally for me (${HOME_DIR})`);
-      const scopeAns = (await rl.question("   Choose [1-2]: ")).trim();
+      const scopeAns = (await prompter.ask("   Choose [1-2]: ")).trim();
       if (scopeAns === "2") scope = "global";
     }
   }
 
-  if (rl) rl.close();
+  if (prompter) prompter.close();
 
   console.log(`\n⚙️  Initializing CodeMemory...`);
   console.log(`📂 Target directory: ${targetDir}\n`);
@@ -554,7 +758,8 @@ async function runInit() {
     fs.writeFileSync(path.join(targetDir, "open-book.sh"), buildShScript(), "utf-8");
   }
 
-  // 8. AI skills
+  // 8. Repair legacy misplaced files in .codememory/ & install AI skills
+  const repair = repairMisplacedFiles(projectRoot, { scope: scope || "project", notesDir: targetDir });
   const installed = clientIds.length > 0 ? installClients(clientIds, scope, projectRoot, targetDir) : [];
 
   console.log(`✅ [OK] Successfully initialized CodeMemory!`);
@@ -592,11 +797,15 @@ async function runInit() {
     )
   );
   console.log(`\n3. 🧩 AI skill & rules:`);
+  if (repair.actions.length > 0 || repair.warnings.length > 0) {
+    repair.actions.forEach((line) => console.log(`   - ${line}`));
+    repair.warnings.forEach((line) => console.log(`   - ⚠️  ${line}`));
+  }
   if (installed.length > 0) {
     installed.forEach((line) => console.log(`   - ${line}`));
   } else {
     console.log(`   - None installed. The MCP server already sends the workflow rules to your AI on connect.`);
-    console.log(`   - To also install the skill: codememory init --dir "${targetDir}" --clients all --scope global`);
+    console.log(`   - To also install the skill: npx @irfansyafie/codememory@latest init --dir "${targetDir}" --clients all --global`);
   }
   console.log(`\n4. 💡 How logging works:`);
   console.log(`   After a fix or feature, your AI will PROPOSE what to save and wait for your approval.`);

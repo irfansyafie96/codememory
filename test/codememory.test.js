@@ -14,10 +14,14 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const CLI_PATH = path.join(ROOT_DIR, "bin", "cli.js");
 const SERVER_PATH = path.join(ROOT_DIR, "src", "index.js");
 
-function runInit(cliArgs, env = {}) {
+function runInit(cliArgs, options = {}) {
+  const isOptsObj = options && (Object.hasOwn(options, "cwd") || Object.hasOwn(options, "env"));
+  const env = isOptsObj ? options.env || {} : options;
+  const cwd = isOptsObj && options.cwd ? options.cwd : undefined;
   return execFileSync(process.execPath, [CLI_PATH, "init", ...cliArgs], {
     stdio: "pipe",
-    env: { ...process.env, ...env },
+    cwd,
+    env: { ...process.env, CI: "true", ...env },
   });
 }
 
@@ -151,11 +155,14 @@ describe("CodeMemory v2 end-to-end suite", () => {
 
     // Global scope writes into the (fake) home folder only, and never touches global rule files
     const fakeHome = path.join(tmpRoot, "home");
+    const globalSandbox = path.join(tmpRoot, "global-sandbox");
+    fs.mkdirSync(globalSandbox, { recursive: true });
     runInit(["--dir", path.join(tmpRoot, "global-notes"), "--clients", "all", "--scope", "global"], {
-      CODEMEMORY_HOME: fakeHome,
+      cwd: globalSandbox,
+      env: { CODEMEMORY_HOME: fakeHome },
     });
     for (const rel of [
-      path.join(".gemini", "config", "skills", "codememory", "SKILL.md"),
+      path.join(".agents", "skills", "codememory", "SKILL.md"),
       path.join(".claude", "skills", "codememory", "SKILL.md"),
       path.join(".cursor", "skills", "codememory", "SKILL.md"),
       path.join(".codex", "skills", "codememory", "SKILL.md"),
@@ -164,6 +171,7 @@ describe("CodeMemory v2 end-to-end suite", () => {
       assert.ok(exists(fakeHome, rel), `Missing global ${rel}`);
     }
     assert.ok(!exists(fakeHome, "CLAUDE.md"));
+    assert.ok(!exists(fakeHome, "AGENTS.md"));
     assert.ok(!exists(fakeHome, ".config", "opencode", "AGENTS.md"));
   });
 
@@ -186,8 +194,11 @@ describe("CodeMemory v2 end-to-end suite", () => {
     }
 
     const ocHome = path.join(tmpRoot, "opencode-home");
+    const ocSandbox = path.join(tmpRoot, "opencode-sandbox");
+    fs.mkdirSync(ocSandbox, { recursive: true });
     runInit(["--dir", path.join(tmpRoot, "opencode-global-notes"), "--clients", "open-code", "--scope", "global"], {
-      CODEMEMORY_HOME: ocHome,
+      cwd: ocSandbox,
+      env: { CODEMEMORY_HOME: ocHome },
     });
     const globalSkill = path.join(".config", "opencode", "skills", "codememory", "SKILL.md");
     assert.ok(exists(ocHome, globalSkill), `Missing ${globalSkill}`);
@@ -198,6 +209,174 @@ describe("CodeMemory v2 end-to-end suite", () => {
 
     const helpOut = runInit(["--help"]).toString("utf-8");
     assert.ok(helpOut.includes("opencode"), "init --help should list opencode");
+    assert.ok(helpOut.includes("--global"), "init --help should document --global");
+  });
+
+  it("installs into empty project, preserves existing AGENTS.md, and is idempotent across reruns", () => {
+    const fakeHome = path.join(tmpRoot, "idempotent-home");
+    const emptyProj = path.join(tmpRoot, "empty-proj");
+    fs.mkdirSync(emptyProj, { recursive: true });
+
+    runInit([], { cwd: emptyProj, env: { CODEMEMORY_HOME: fakeHome } });
+
+    assert.ok(exists(emptyProj, "codememory", "codememory.config.json"), "Default notes folder should be created");
+    assert.ok(exists(emptyProj, ".agents", "skills", "codememory", "SKILL.md"), "Project skill should be created");
+    assert.ok(read(emptyProj, ".agents", "skills", "codememory", "SKILL.md").includes("name: codememory"));
+    assert.ok(exists(emptyProj, "AGENTS.md"), "Root AGENTS.md should be created");
+    const emptyAgents = read(emptyProj, "AGENTS.md");
+    assert.ok(emptyAgents.includes("<!-- codememory:start -->"));
+    assert.ok(emptyAgents.includes("<!-- codememory:end -->"));
+
+    // Existing AGENTS.md with user content before and after markers
+    const existingProj = path.join(tmpRoot, "existing-agents-proj");
+    fs.mkdirSync(existingProj, { recursive: true });
+    const agentsPath = path.join(existingProj, "AGENTS.md");
+    const initialRules = "# Project Rules\n\nKeep this untouched.\n";
+    fs.writeFileSync(agentsPath, initialRules, "utf-8");
+
+    runInit([], { cwd: existingProj, env: { CODEMEMORY_HOME: fakeHome } });
+    const afterFirst = read(agentsPath);
+    assert.ok(afterFirst.startsWith(initialRules), "Existing AGENTS.md header/rules must stay intact");
+    assert.equal(afterFirst.split("<!-- codememory:start -->").length - 1, 1);
+    assert.equal(afterFirst.split("<!-- codememory:end -->").length - 1, 1);
+
+    // Re-running twice produces byte-for-byte identical AGENTS.md
+    runInit([], { cwd: existingProj, env: { CODEMEMORY_HOME: fakeHome } });
+    const afterSecond = read(agentsPath);
+    assert.equal(afterSecond, afterFirst, "Re-running init must be idempotent");
+
+    // Replacing an existing marker block preserves surrounding user sections before and after it
+    const wrapped = [
+      "# Top Rules",
+      "",
+      "<!-- codememory:start -->",
+      "## Old CodeMemory",
+      "stale text",
+      "<!-- codememory:end -->",
+      "",
+      "# Footer Rules",
+      "Must remain intact.",
+      "",
+    ].join("\n");
+    fs.writeFileSync(agentsPath, wrapped, "utf-8");
+    runInit([], { cwd: existingProj, env: { CODEMEMORY_HOME: fakeHome } });
+    const afterUpdate = read(agentsPath);
+    assert.ok(afterUpdate.includes("# Top Rules\n"), "Content before markers must remain intact");
+    assert.ok(afterUpdate.includes("# Footer Rules\nMust remain intact."), "Content after markers must remain intact");
+    assert.ok(!afterUpdate.includes("stale text"), "Stale marker body should be replaced");
+    assert.equal(afterUpdate.split("<!-- codememory:start -->").length - 1, 1);
+  });
+
+  it("supports --global option for user-level .agents/skills while updating project AGENTS.md", () => {
+    const fakeHome = path.join(tmpRoot, "global-flag-home");
+    const globalProj = path.join(tmpRoot, "global-flag-proj");
+    fs.mkdirSync(globalProj, { recursive: true });
+
+    runInit(["--global"], { cwd: globalProj, env: { CODEMEMORY_HOME: fakeHome } });
+
+    assert.ok(exists(fakeHome, ".agents", "skills", "codememory", "SKILL.md"), "Global skill must exist in home .agents/skills");
+    assert.ok(!exists(globalProj, ".agents", "skills", "codememory", "SKILL.md"), "Project .agents/skills must not be created with --global");
+    assert.ok(!exists(fakeHome, "AGENTS.md"), "Global home must not get AGENTS.md");
+    assert.ok(!exists(fakeHome, "CLAUDE.md"), "Global home must not get CLAUDE.md");
+    assert.ok(exists(globalProj, "AGENTS.md"), "Project AGENTS.md should still point to project notes");
+    assert.ok(read(globalProj, "AGENTS.md").includes(path.join(globalProj, "codememory")));
+  });
+
+  it("resolves nearest .git project root from subfolders and never treats .codememory as project root", () => {
+    const fakeHome = path.join(tmpRoot, "root-res-home");
+
+    // 1. Subfolder inside a .git repo
+    const gitProj = path.join(tmpRoot, "git-proj");
+    const deepSub = path.join(gitProj, "src", "deep");
+    fs.mkdirSync(path.join(gitProj, ".git"), { recursive: true });
+    fs.mkdirSync(deepSub, { recursive: true });
+
+    runInit([], { cwd: deepSub, env: { CODEMEMORY_HOME: fakeHome } });
+
+    assert.ok(exists(gitProj, ".agents", "skills", "codememory", "SKILL.md"), "Skill must install at git root");
+    assert.ok(exists(gitProj, "AGENTS.md"), "AGENTS.md must be at git root");
+    assert.ok(exists(gitProj, "codememory", "codememory.config.json"), "Default notes must live at git root");
+    assert.ok(!exists(deepSub, ".agents"), "Must not install skill inside subfolder");
+    assert.ok(!exists(deepSub, "AGENTS.md"), "Must not write AGENTS.md inside subfolder");
+
+    // 2. Inside .codememory inside a .git repo (KedaiKek repro)
+    const kedaiProj = path.join(tmpRoot, "kedaikek-proj");
+    const kedaiCm = path.join(kedaiProj, ".codememory");
+    fs.mkdirSync(path.join(kedaiProj, ".git"), { recursive: true });
+    fs.mkdirSync(kedaiCm, { recursive: true });
+    fs.writeFileSync(path.join(kedaiProj, "AGENTS.md"), "# KedaiKek Rules\n", "utf-8");
+
+    runInit([], { cwd: kedaiCm, env: { CODEMEMORY_HOME: fakeHome } });
+
+    assert.ok(exists(kedaiCm, "codememory", "codememory.config.json"), "Notes should stay at <root>/.codememory/codememory");
+    assert.ok(exists(kedaiProj, ".agents", "skills", "codememory", "SKILL.md"), "Skill must be at project root");
+    const kedaiAgents = read(kedaiProj, "AGENTS.md");
+    assert.ok(kedaiAgents.includes("# KedaiKek Rules"), "Existing root AGENTS.md rules must be preserved");
+    assert.ok(kedaiAgents.includes("<!-- codememory:start -->"), "CodeMemory block must be added to root AGENTS.md");
+    assert.ok(kedaiAgents.includes(path.join(kedaiCm, "codememory")));
+    assert.ok(!exists(kedaiCm, "AGENTS.md"), "Must never write AGENTS.md inside .codememory");
+    assert.ok(!exists(kedaiCm, ".agents"), "Must never write .agents inside .codememory");
+
+    // 3. Inside .codememory without .git
+    const noGitProj = path.join(tmpRoot, "nogit-cm-proj");
+    const noGitCm = path.join(noGitProj, ".codememory");
+    fs.mkdirSync(noGitCm, { recursive: true });
+
+    runInit([], { cwd: noGitCm, env: { CODEMEMORY_HOME: fakeHome } });
+
+    assert.ok(exists(noGitProj, ".agents", "skills", "codememory", "SKILL.md"), "Without .git, parent of .codememory is project root");
+    assert.ok(exists(noGitProj, "AGENTS.md"));
+    assert.ok(!exists(noGitCm, "AGENTS.md"));
+    assert.ok(!exists(noGitCm, ".agents"));
+  });
+
+  it("migrates and repairs old misplaced files inside .codememory safely", () => {
+    const fakeHome = path.join(tmpRoot, "repair-home");
+
+    // Case A: marker-only .codememory/AGENTS.md + misplaced skill + existing root AGENTS.md
+    const repairProj = path.join(tmpRoot, "repair-proj");
+    const repairCm = path.join(repairProj, ".codememory");
+    const badSkillDir = path.join(repairCm, ".agents", "skills", "codememory");
+    fs.mkdirSync(path.join(repairProj, ".git"), { recursive: true });
+    fs.mkdirSync(badSkillDir, { recursive: true });
+    fs.writeFileSync(path.join(repairProj, "AGENTS.md"), "# Existing Root Rules\n", "utf-8");
+    fs.writeFileSync(path.join(badSkillDir, "SKILL.md"), "---\nname: codememory\n---\nold skill\n", "utf-8");
+    fs.writeFileSync(
+      path.join(repairCm, "AGENTS.md"),
+      "<!-- codememory:start -->\n## CodeMemory\n\nold block\n<!-- codememory:end -->\n",
+      "utf-8"
+    );
+
+    const outA = runInit([], { cwd: repairCm, env: { CODEMEMORY_HOME: fakeHome } }).toString("utf-8");
+
+    assert.ok(!exists(repairCm, "AGENTS.md"), "Marker-only .codememory/AGENTS.md should be removed after migration");
+    assert.ok(!exists(repairCm, ".agents"), "Empty .codememory/.agents folder should be cleaned up");
+    assert.ok(exists(repairProj, ".agents", "skills", "codememory", "SKILL.md"), "Skill should be at project root");
+    const rootAgentsA = read(repairProj, "AGENTS.md");
+    assert.ok(rootAgentsA.includes("# Existing Root Rules"), "Root AGENTS.md user rules must survive");
+    assert.equal(rootAgentsA.split("<!-- codememory:start -->").length - 1, 1);
+    assert.ok(!rootAgentsA.includes("old block"), "Merged block should reflect current install");
+    assert.match(outA, /migrat|repair|moved|cleaned/i);
+
+    // Case B: .codememory/AGENTS.md also has custom user content outside CodeMemory markers
+    const customProj = path.join(tmpRoot, "repair-custom-proj");
+    const customCm = path.join(customProj, ".codememory");
+    fs.mkdirSync(path.join(customProj, ".git"), { recursive: true });
+    fs.mkdirSync(customCm, { recursive: true });
+    fs.writeFileSync(
+      path.join(customCm, "AGENTS.md"),
+      "# My Custom Subfolder Note\nDo not lose this.\n\n<!-- codememory:start -->\n## CodeMemory\n\nold\n<!-- codememory:end -->\n",
+      "utf-8"
+    );
+
+    const outB = runInit([], { cwd: customProj, env: { CODEMEMORY_HOME: fakeHome } }).toString("utf-8");
+
+    assert.ok(exists(customCm, "AGENTS.md"), ".codememory/AGENTS.md with custom content must not be deleted");
+    const leftover = read(customCm, "AGENTS.md");
+    assert.ok(leftover.includes("Do not lose this."), "Custom content in .codememory/AGENTS.md must be preserved");
+    assert.ok(!leftover.includes("<!-- codememory:start -->"), "CodeMemory block should be stripped from .codememory/AGENTS.md");
+    assert.ok(exists(customProj, "AGENTS.md"), "Root AGENTS.md should receive the CodeMemory block");
+    assert.match(outB, /custom|warning|AGENTS\.md/i);
   });
 
   it("serves MCP tools, auto-numbers entries, and protects existing notes", async () => {
@@ -358,5 +537,71 @@ describe("CodeMemory v2 end-to-end suite", () => {
     const bomCfg = JSON.parse(read(bomDir, "codememory.config.json").replace(/^\uFEFF/, ""));
     assert.equal(bomCfg.viewerPort, 8004);
     assert.equal(bomCfg.lastAutoId, 7);
+  });
+
+  it("prompts in Git Bash MinTTY and prints a clear notice when non-interactive", () => {
+    // 1. Non-interactive notice & npx follow-up hint (all OSes)
+    const ciCwd = path.join(tmpRoot, "ci-cwd");
+    const ciHome = path.join(tmpRoot, "ci-home");
+    fs.mkdirSync(ciCwd, { recursive: true });
+    const ciOut = execFileSync(process.execPath, [CLI_PATH, "init"], {
+      cwd: ciCwd,
+      stdio: "pipe",
+      encoding: "utf-8",
+      env: { ...process.env, CI: "true", CODEMEMORY_HOME: ciHome },
+    });
+    assert.ok(ciOut.includes("Non-interactive terminal detected"), "Should explain non-interactive fallback");
+    assert.ok(exists(ciCwd, "codememory", "codememory.config.json"));
+    assert.equal(JSON.parse(read(ciCwd, "codememory", "codememory.config.json")).viewerPort, 8000);
+
+    const noClientOut = execFileSync(process.execPath, [CLI_PATH, "init", "--clients", "none"], {
+      cwd: ciCwd,
+      stdio: "pipe",
+      encoding: "utf-8",
+      env: { ...process.env, CI: "true", CODEMEMORY_HOME: ciHome },
+    });
+    assert.ok(noClientOut.includes("npx @irfansyafie/codememory@latest init --dir"), "Follow-up hint should use npx");
+
+    // 2. Git Bash MinTTY interactive prompts & EOF safety (Windows)
+    if (process.platform === "win32") {
+      const minttyCwd = path.join(tmpRoot, "mintty-cwd");
+      const minttyHome = path.join(tmpRoot, "mintty-home");
+      fs.mkdirSync(minttyCwd, { recursive: true });
+      fs.mkdirSync(minttyHome, { recursive: true });
+
+      const minttyEnv = { ...process.env };
+      delete minttyEnv.CI;
+      minttyEnv.TERM_PROGRAM = "mintty";
+      minttyEnv.MSYSTEM = "MINGW64";
+      minttyEnv.CODEMEMORY_HOME = minttyHome;
+
+      const interactiveOut = execFileSync(process.execPath, [CLI_PATH, "init"], {
+        cwd: minttyCwd,
+        input: "my-mem\n8009\ny\n1\n2\n",
+        encoding: "utf-8",
+        env: minttyEnv,
+      });
+      assert.ok(interactiveOut.includes("Where should we put CodeMemory?"), "MinTTY should run interactive prompts");
+      assert.ok(!interactiveOut.includes("Non-interactive terminal detected"), "MinTTY should not print fallback notice");
+      assert.equal(JSON.parse(read(minttyCwd, "my-mem", "codememory.config.json")).viewerPort, 8009);
+      assert.ok(exists(minttyCwd, "my-mem", "issues", "1.md"), "Sample notes choice should be applied");
+      assert.ok(
+        exists(minttyHome, ".agents", "skills", "codememory", "SKILL.md"),
+        "Antigravity global skill should be installed from interactive choice"
+      );
+
+      // Empty EOF stdin in MinTTY must not hang or abort
+      const eofCwd = path.join(tmpRoot, "mintty-eof");
+      const eofHome = path.join(tmpRoot, "mintty-eof-home");
+      fs.mkdirSync(eofCwd, { recursive: true });
+      execFileSync(process.execPath, [CLI_PATH, "init"], {
+        cwd: eofCwd,
+        input: "",
+        encoding: "utf-8",
+        env: { ...minttyEnv, CODEMEMORY_HOME: eofHome },
+      });
+      assert.ok(exists(eofCwd, "codememory", "codememory.config.json"));
+      assert.equal(JSON.parse(read(eofCwd, "codememory", "codememory.config.json")).viewerPort, 8000);
+    }
   });
 });
